@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# quorum-generated launcher for serf (the agent under test).
+#
+# serf is a NON-INTERACTIVE, one-shot coding agent: give it the task as an
+# argument and it runs the whole task autonomously (many tool rounds) until done,
+# then exits. There is no REPL to drive turn-by-turn. The QA agent passes the
+# task as a single argument; it arrives here as "$@" and is forwarded to serf.
+#
+# Baked in here (quorum substitutes the $… values at runtime, so the installed
+# copy holds literal absolute paths — tmux strips env from new sessions):
+#   - cd into the prepared workdir
+#   - an isolated $HOME via $QUORUM_HOME_ENV (all serf state under <home>/.serf)
+#   - the Superpowers plugin flags through the mode-aware splice on the exec
+#     line below (like the claude launcher): with a superpowers root present,
+#     --plugin-dir points straight at it and serf loads the unmodified
+#     Superpowers Claude Code plugin (the SessionStart bootstrap auto-triggers
+#     skills); with superpowers suppressed the flags are elided entirely
+#   - --export-atif: serf writes its native ATIF v1.7 trajectory here; the
+#     private ATIF export retains provider response IDs for route attestation
+#   - the credential-selected model (falling back to serf.yaml), safely rendered
+#     as one shell argument ($SERF_MODEL_SH)
+#
+# SERF_PROVIDERS_CONFIG points at the isolated per-run path. Provisioning may
+# materialize a credential-free model-compat profile there; when absent, serf
+# seeds its provider instance from the selected environment variable. The path
+# never falls back to a host ~/.serf/providers.toml. SERF_API_KEY_ENV names the
+# one API key forwarded into the otherwise clean environment; its VALUE comes
+# only from the private per-run serf-api.env provisioning writes (sourced
+# below after unsetting the name), never from the ambient env — the launcher's
+# ambient env is the gauntlet child projection, which carries the GRADER
+# credential and must not reach serf.
+set -euo pipefail
+cd "$QUORUM_AGENT_CWD" || { echo "launch-agent: cannot cd to $QUORUM_AGENT_CWD" >&2; exit 1; }
+
+env_args=(
+  "PATH=${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"
+  "TERM=${TERM:-xterm-256color}"
+  "LANG=${LANG:-C.UTF-8}"
+)
+selected_name="$SERF_API_KEY_ENV"
+if [[ -z "$selected_name" ]]; then
+  echo 'launch-agent: selected Serf API key env name is empty' >&2
+  exit 1
+fi
+# The private serf-api.env (written by provisioning, mode 0600) OWNS the
+# selected key: drop any inherited value before sourcing so the ambient env —
+# which carries the GRADER credential, possibly under the same name — can
+# never backfill an omitted file value. Omission stays omission and fails
+# loudly below.
+unset "$selected_name"
+if [[ -f $SERF_ENV_FILE_SH ]]; then
+  set -a
+  . $SERF_ENV_FILE_SH
+  set +a
+fi
+selected_value="${!selected_name-}"
+if [[ -z "$selected_value" ]]; then
+  echo "launch-agent: selected Serf API key env $selected_name is unset/empty (private serf-api.env missing or omits it)" >&2
+  exit 1
+fi
+env_args+=("$selected_name=$selected_value")
+
+exec env -i \
+  "${env_args[@]}" \
+  $QUORUM_HOME_ENV \
+  SERF_PROVIDERS_CONFIG="$QUORUM_AGENT_HOME/.serf/providers.toml" \
+  serf \
+    --model $SERF_MODEL_SH \
+    $SUPERPOWERS_PLUGIN_ARGS \
+    --export-atif "$QUORUM_AGENT_HOME/.serf/exports/trajectory.json" \
+    --export-atif-provider-handles raw-local \
+    --dir "$QUORUM_AGENT_CWD" \
+    --state-dir "$QUORUM_AGENT_HOME/.serf" \
+    "$@"

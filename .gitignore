@@ -1,0 +1,12 @@
+node_modules/
+results/
+dist/
+coverage/
+.env
+.env.*
+*.local.yaml
+*.local.yml
+credentials.yaml
+*.pem
+*.key
+.DS_Store

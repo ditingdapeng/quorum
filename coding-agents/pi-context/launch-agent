@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# quorum-generated launcher for Pi (the agent under test).
+#
+# quorum substitutes the $... values below at runtime, so the installed copy
+# contains literal absolute paths. The cd, auth env file, model, extension path,
+# and tool allowlist are baked in so the QA agent launches Pi with one command
+# and cannot accidentally start from the scratch directory.
+#
+# PI_CODING_AGENT_DIR collapse: this launcher sets HOME (via $QUORUM_HOME_ENV)
+# but NOT PI_CODING_AGENT_DIR, so pi finds its seeded config at
+# $HOME/.pi/agent. The explicit session directory stays under that same private
+# config root without encoding the potentially long launch cwd as one path
+# component.
+set -euo pipefail
+
+cd "$QUORUM_AGENT_CWD" || {
+  echo "launch-agent: cannot cd to $QUORUM_AGENT_CWD" >&2
+  exit 1
+}
+
+# pi-subagents provides the `subagent` delegation tool. It is a host
+# prerequisite like pi itself: npm install -g pi-subagents. --no-extensions
+# disables ambient discovery, so the package is loaded explicitly by path.
+# PI_SUBAGENTS_PKG is resolved here at launch, not substituted by quorum.
+# Resolved BEFORE pi.env is sourced, through env -i with only npm's own
+# resolution routing (PATH finds the binary + global prefix; the HOST home
+# carries the user-level ~/.npmrc prefix deciding where pi-subagents was
+# installed) — the npm child never inherits pi.env secrets or the launcher's
+# ambient env (which carries the grader credential).
+PI_SUBAGENTS_PKG="$(env -i \
+  "PATH=${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}" \
+  "HOME=${HOME-}" \
+  npm root -g)/pi-subagents"
+if [ ! -d "$PI_SUBAGENTS_PKG" ]; then
+  echo "launch-agent: pi-subagents not found at $PI_SUBAGENTS_PKG; run: npm install -g pi-subagents" >&2
+  exit 1
+fi
+
+# pi.env OWNS these names (SYNC: writePiEnvFile, src/agents/pi.ts, writes
+# exactly this closed set). Drop inherited values before sourcing so an
+# omitted name (PI_API_KEY in OAuth mode) stays absent — omission stays
+# omission, a hostile host export can never ride the forward below, and a
+# file-omitted PI_PROVIDER/PI_MODEL fails loudly at the flags under set -u.
+unset PI_PROVIDER PI_MODEL PI_API_KEY
+set -a
+. "$PI_ENV_FILE"
+set +a
+
+# Ambient context-file discovery is intentionally LEFT ON (no --no-context-files):
+# the per-run throwaway $HOME (+ the container) already isolates pi from the
+# operator's real context, so the old --no-context-files isolation hack is
+# unnecessary — and the harness needs pi to read the workdir's context file, where
+# the Superpowers bootstrap and any injected user-preference instructions live.
+# --no-extensions / --no-skills stay: those scope pi to ONLY the explicitly-loaded
+# Superpowers extension + skills, not ambient ones — a separate concern.
+# Host-env isolation (F13): env -i + explicit allowlist. The sourced pi.env
+# sets PI_PROVIDER/PI_MODEL (also passed as flags below) and an optional
+# PI_API_KEY (api-key auth; OAuth keeps the credential in auth.json inside the
+# throwaway home). Only names the file actually set survive the pre-source
+# unset above, so this loop forwards exactly the file's values.
+env_args=(
+  "PATH=${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"
+  "TERM=${TERM:-xterm-256color}"
+  "LANG=${LANG:-C.UTF-8}"
+)
+for name in PI_PROVIDER PI_MODEL PI_API_KEY; do
+  if [[ -n "${!name-}" ]]; then
+    env_args+=("$name=${!name}")
+  fi
+done
+
+exec env -i \
+  "${env_args[@]}" \
+  $QUORUM_HOME_ENV \
+  PI_OFFLINE=1 \
+  PI_TELEMETRY=0 \
+  pi \
+    --provider "$PI_PROVIDER" \
+    --model "$PI_MODEL" \
+    --no-extensions \
+    $SUPERPOWERS_PLUGIN_ARGS \
+    --extension "$PI_SUBAGENTS_PKG" \
+    --no-skills \
+    --tools read,bash,edit,write,grep,find,ls,subagent \
+    --session-dir $QUORUM_AGENT_HOME_SH/.pi/agent/sessions \
+    "$@"

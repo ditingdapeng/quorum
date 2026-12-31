@@ -1,0 +1,21 @@
+name: serf
+runtime_family: serf
+binary: serf
+# serf's config/state collapse into the throwaway $HOME at <runHome>/.serf: the
+# launcher pins HOME via $QUORUM_HOME_ENV and passes --state-dir
+# "$QUORUM_AGENT_HOME/.serf", so serf keeps all per-run state there.
+home_config_subdir: ".serf"
+# serf writes its native ATIF trajectory via --export-atif into this dir; capture
+# diffs the dir against a pre-run snapshot and normalizes the new file.
+session_log_dir: "${QUORUM_AGENT_HOME}/.serf/exports"
+session_log_glob: "*.json"
+normalizer: serf
+required_env:
+  - SUPERPOWERS_ROOT
+max_time: 10m
+# The runner renders the selected credential's model and API-key name (falling
+# back to this model when no credential is selected), so SerfAgent stays
+# provider/model-agnostic.
+model: anthropic/claude-sonnet-4-6
+default_credential: serf_default
+os_support: [linux]

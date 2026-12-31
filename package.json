@@ -1,0 +1,32 @@
+{
+  "name": "quorum",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "quorum": "./src/cli/index.ts"
+  },
+  "engines": {
+    "bun": ">=1.3.13"
+  },
+  "scripts": {
+    "quorum": "bun run src/cli/index.ts",
+    "test": "bun test --timeout 20000",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "check": "bun run typecheck && bun run lint && bun run quorum check && bun run test"
+  },
+  "dependencies": {
+    "@primeradianthq/obol": "^0.9.0",
+    "commander": "^12",
+    "yaml": "^2",
+    "zod": "^3"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2",
+    "@types/bun": "latest",
+    "typescript": "^5.9"
+  },
+  "private": true,
+  "description": "Standalone behavioral evaluation engine for agents"
+}
